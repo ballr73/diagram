@@ -170,7 +170,6 @@ jobs:
                   aws s3 sync . s3://${{ env.S3_BUCKET }} \
                     --delete \
                     --exclude "*" \
-                    --include "ads.txt" \
                     --include "robots.txt" \
                     --include "sitemap.xml" \
                     --include "index.html" \
