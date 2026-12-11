@@ -890,6 +890,32 @@ function nodeCenter(node) {
     return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
 }
 
+/** Rotate point p about c by deg degrees (clockwise in SVG space). */
+function rotatePoint(p, c, deg) {
+    if (!deg) return { x: p.x, y: p.y };
+    const r = (deg * Math.PI) / 180;
+    const cos = Math.cos(r),
+        sin = Math.sin(r);
+    const dx = p.x - c.x,
+        dy = p.y - c.y;
+    return { x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos };
+}
+
+/** Map a world point into the node's unrotated local frame. */
+function toNodeLocal(node, p) {
+    return rotatePoint(p, nodeCenter(node), -(node.rotation || 0));
+}
+
+/** Map a local-frame point to world space for the node's rotation. */
+function fromNodeLocal(node, p) {
+    return rotatePoint(p, nodeCenter(node), node.rotation || 0);
+}
+
+/** Center of an anchor geometry (node or table cell) in world space. */
+function anchorCenter(node, geom) {
+    return fromNodeLocal(node, nodeCenter(geom));
+}
+
 /** Vertices of polygonal shapes (diamond, triangle, parallelogram). Returns null for others. */
 function shapeVertices(node) {
     const { x, y, width: w, height: h } = node;
@@ -1000,9 +1026,11 @@ function isTableRowAnchor(node, rowIndex) {
 function edgeAnchorBorderPoint(node, rowIndex, aim) {
     const geom = edgeAnchorGeom(node, rowIndex);
     if (isTableRowAnchor(node, rowIndex)) {
+        const la = toNodeLocal(node, aim);
         const cy = geom.y + geom.height / 2;
-        const x = aim.x >= geom.x + geom.width / 2 ? geom.x + geom.width : geom.x;
-        return { x, y: cy };
+        const x =
+            la.x >= geom.x + geom.width / 2 ? geom.x + geom.width : geom.x;
+        return fromNodeLocal(node, { x, y: cy });
     }
     return borderIntersect(geom, aim);
 }
@@ -1050,6 +1078,13 @@ function rayPolygonIntersect(cx, cy, px, py, vertices) {
 
 /** Intersection of the line from node center toward point p with the node's actual shape boundary. */
 function borderIntersect(node, p) {
+    if (node.rotation) {
+        const local = borderIntersect(
+            { ...node, rotation: 0 },
+            toNodeLocal(node, p),
+        );
+        return fromNodeLocal(node, local);
+    }
     const cx = node.x + node.width / 2;
     const cy = node.y + node.height / 2;
     const shape = node.shape || 'box';
@@ -1087,11 +1122,12 @@ function getNodeAt(x, y) {
         const [, node] = entries[i];
         if (!isLayerVisible(node.layerId)) continue;
         if (isLayerLocked(node.layerId)) continue;
+        const lp = toNodeLocal(node, { x, y });
         if (
-            x >= node.x &&
-            x <= node.x + node.width &&
-            y >= node.y &&
-            y <= node.y + node.height
+            lp.x >= node.x &&
+            lp.x <= node.x + node.width &&
+            lp.y >= node.y &&
+            lp.y <= node.y + node.height
         ) {
             return node;
         }
@@ -1215,23 +1251,31 @@ function edgePoints(edge) {
     const toGeom = edgeAnchorGeom(to, edge.toRowIndex);
     // Determine aim targets for borderIntersect, honouring anchor offsets
     let fromAim, toAim;
+    // Anchor offsets are stored in the node's local frame so they follow rotation
     if (edge.fromAnchorOffset) {
-        const fc = nodeCenter(fromGeom);
-        fromAim = {
-            x: fc.x + edge.fromAnchorOffset.dx,
-            y: fc.y + edge.fromAnchorOffset.dy,
-        };
+        const fc = anchorCenter(from, fromGeom);
+        const o = rotatePoint(
+            { x: edge.fromAnchorOffset.dx, y: edge.fromAnchorOffset.dy },
+            { x: 0, y: 0 },
+            from.rotation || 0,
+        );
+        fromAim = { x: fc.x + o.x, y: fc.y + o.y };
     } else {
-        fromAim = wps.length > 0 ? wps[0] : nodeCenter(toGeom);
+        fromAim = wps.length > 0 ? wps[0] : anchorCenter(to, toGeom);
     }
     if (edge.toAnchorOffset) {
-        const tc = nodeCenter(toGeom);
-        toAim = {
-            x: tc.x + edge.toAnchorOffset.dx,
-            y: tc.y + edge.toAnchorOffset.dy,
-        };
+        const tc = anchorCenter(to, toGeom);
+        const o = rotatePoint(
+            { x: edge.toAnchorOffset.dx, y: edge.toAnchorOffset.dy },
+            { x: 0, y: 0 },
+            to.rotation || 0,
+        );
+        toAim = { x: tc.x + o.x, y: tc.y + o.y };
     } else {
-        toAim = wps.length > 0 ? wps[wps.length - 1] : nodeCenter(fromGeom);
+        toAim =
+            wps.length > 0
+                ? wps[wps.length - 1]
+                : anchorCenter(from, fromGeom);
     }
     const p1 = edgeAnchorBorderPoint(from, edge.fromRowIndex, fromAim);
     const p2 = edgeAnchorBorderPoint(to, edge.toRowIndex, toAim);
@@ -1345,8 +1389,32 @@ function segmentDist(px, py, x1, y1, x2, y2) {
     return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
+const ROTATE_HANDLE_MIN = 6;
+const ROTATE_HANDLE_MAX = 26;
+
+/** Corner of a selected node whose outside hover zone contains (x,y), else null.
+ *  Returns the corner in world space. */
+function getRotateHandle(node, x, y) {
+    const lp = toNodeLocal(node, { x, y });
+    const corners = [
+        { x: node.x, y: node.y, sx: -1, sy: -1 },
+        { x: node.x + node.width, y: node.y, sx: 1, sy: -1 },
+        { x: node.x + node.width, y: node.y + node.height, sx: 1, sy: 1 },
+        { x: node.x, y: node.y + node.height, sx: -1, sy: 1 },
+    ];
+    for (const c of corners) {
+        const dx = (lp.x - c.x) * c.sx,
+            dy = (lp.y - c.y) * c.sy;
+        const d = Math.hypot(dx, dy);
+        if (dx > 0 && dy > 0 && d >= ROTATE_HANDLE_MIN && d <= ROTATE_HANDLE_MAX)
+            return fromNodeLocal(node, { x: c.x, y: c.y });
+    }
+    return null;
+}
+
 /** Returns resize handle name ('n','s','e','w','ne','nw','se','sw') or null */
 function getResizeHandle(node, x, y, threshold = 6) {
+    ({ x, y } = toNodeLocal(node, { x, y }));
     const handles = [
         { name: 'nw', x: node.x, y: node.y },
         { name: 'n', x: node.x + node.width / 2, y: node.y },
@@ -1832,6 +1900,11 @@ function renderNodeGroup(node) {
                 }),
             );
         }
+    }
+
+    if (node.rotation) {
+        const c = nodeCenter(node);
+        g.setAttribute('transform', `rotate(${node.rotation} ${c.x} ${c.y})`);
     }
 
     return g;
@@ -2408,6 +2481,12 @@ function hitTest(x, y) {
             const h = getResizeHandle(node, x, y);
             if (h) return { type: 'resize', handle: h, nodeId: node.id, node };
         }
+        for (const node of state.nodes.values()) {
+            if (!state.selected.has(node.id)) continue;
+            if (isLayerLocked(node.layerId)) continue;
+            if (getRotateHandle(node, x, y))
+                return { type: 'rotate', nodeId: node.id, node };
+        }
         // Annotation resize handles (checked before waypoints / body hits)
         for (const id of state.selected) {
             const ann = state.annotations.get(id);
@@ -2554,6 +2633,7 @@ function onMouseMove(e) {
         updateCursor(p);
         return;
     }
+    drag.shiftKey = e.shiftKey;
     dragMove(p);
 }
 
@@ -2572,6 +2652,22 @@ function onMouseUp(e) {
 
 // --- Select tool ---
 function selectMouseDown(p, hit, e) {
+    if (hit.type === 'rotate') {
+        clearRotateHint();
+        const node = hit.node;
+        const c = nodeCenter(node);
+        drag = {
+            type: 'rotate',
+            nodeId: node.id,
+            center: c,
+            startAngle: Math.atan2(p.y - c.y, p.x - c.x),
+            origRotation: node.rotation || 0,
+            moved: false,
+        };
+        svg.style.cursor = 'grabbing';
+        return;
+    }
+
     if (hit.type === 'resize') {
         // Check for double-click on already-selected node (hitTest returns
         // 'resize' once resize handles are visible)
@@ -3093,10 +3189,12 @@ function dragMove(p) {
                     }
                 } else {
                     const c = nodeCenter(node);
-                    const offset = {
-                        dx: snapVal(p.x) - c.x,
-                        dy: snapVal(p.y) - c.y,
-                    };
+                    const o = rotatePoint(
+                        { x: snapVal(p.x) - c.x, y: snapVal(p.y) - c.y },
+                        { x: 0, y: 0 },
+                        -(node.rotation || 0),
+                    );
+                    const offset = { dx: o.x, dy: o.y };
                     if (drag.which === 'from') edge.fromAnchorOffset = offset;
                     else edge.toAnchorOffset = offset;
                 }
@@ -3150,6 +3248,24 @@ function dragMove(p) {
 
     if (drag.type === 'resize-ann') {
         applyAnnResize(p);
+        drag.moved = true;
+        render();
+        return;
+    }
+
+    if (drag.type === 'rotate') {
+        const node = state.nodes.get(drag.nodeId);
+        if (!node) return;
+        const c = drag.center;
+        let q = p;
+        if (!drag.shiftKey && state.snapToGrid)
+            q = { x: snapVal(p.x), y: snapVal(p.y) };
+        if (q.x === c.x && q.y === c.y) return;
+        const ang = Math.atan2(q.y - c.y, q.x - c.x);
+        let deg = drag.origRotation + ((ang - drag.startAngle) * 180) / Math.PI;
+        if (drag.shiftKey) deg = Math.round(deg / 22.5) * 22.5;
+        deg = ((deg % 360) + 360) % 360;
+        node.rotation = Math.round(deg * 100) / 100;
         drag.moved = true;
         render();
         return;
@@ -3245,6 +3361,14 @@ function dragEnd(p) {
 
     if (d.type === 'move-edge-endpoint') {
         if (d.moved) pushHistory();
+        return;
+    }
+
+    if (d.type === 'rotate') {
+        if (d.moved) {
+            pushHistory();
+            updatePropertiesPanel();
+        }
         return;
     }
 
@@ -3389,8 +3513,12 @@ function dragEnd(p) {
 function applyResize(p) {
     const node = state.nodes.get(drag.nodeId);
     const { x, y, w, h } = drag.orig;
-    const dx = p.x - drag.startX,
-        dy = p.y - drag.startY;
+    const rot = node.rotation || 0;
+    const oc = { x: x + w / 2, y: y + h / 2 };
+    const lp = rotatePoint(p, oc, -rot);
+    const ls = rotatePoint({ x: drag.startX, y: drag.startY }, oc, -rot);
+    const dx = lp.x - ls.x,
+        dy = lp.y - ls.y;
     const handle = drag.handle;
 
     let nx = x,
@@ -3412,6 +3540,12 @@ function applyResize(p) {
         if (nh === 20) ny = y + h - 20;
     }
 
+    if (rot) {
+        // Keep the opposite edge fixed in world space
+        const nc = rotatePoint({ x: nx + nw / 2, y: ny + nh / 2 }, oc, rot);
+        nx = nc.x - nw / 2;
+        ny = nc.y - nh / 2;
+    }
     node.x = nx;
     node.y = ny;
     node.width = nw;
@@ -4761,12 +4895,54 @@ const resizeCursors = {
     sw: 'sw-resize',
 };
 
+function clearRotateHint() {
+    uiLayer.querySelectorAll('.rotate-handle').forEach((el) => el.remove());
+}
+
+function showRotateHint(node, p) {
+    clearRotateHint();
+    const c = getRotateHandle(node, p.x, p.y);
+    if (!c) return;
+    const nc = nodeCenter(node);
+    const len = Math.hypot(c.x - nc.x, c.y - nc.y) || 1;
+    const k = 14 / len;
+    const hx = c.x + (c.x - nc.x) * k,
+        hy = c.y + (c.y - nc.y) * k;
+    const g = svgEl('g', { class: 'rotate-handle' });
+    g.style.pointerEvents = 'none';
+    g.appendChild(
+        svgEl('circle', {
+            cx: hx,
+            cy: hy,
+            r: 7,
+            fill: '#fff',
+            stroke: '#2563eb',
+            'stroke-width': 1.5,
+        }),
+    );
+    g.appendChild(
+        svgEl('path', {
+            d: `M ${hx - 3.5} ${hy} A 3.5 3.5 0 1 1 ${hx} ${hy + 3.5}`,
+            fill: 'none',
+            stroke: '#2563eb',
+            'stroke-width': 1.5,
+        }),
+    );
+    uiLayer.appendChild(g);
+}
+
 function updateCursor(p) {
     if (state.tool !== 'select') {
         svg.style.cursor = 'crosshair';
         return;
     }
     const hit = hitTest(p.x, p.y);
+    if (hit.type === 'rotate') {
+        svg.style.cursor = 'grab';
+        showRotateHint(hit.node, p);
+        return;
+    }
+    clearRotateHint();
     if (hit.type === 'resize')
         svg.style.cursor = resizeCursors[hit.handle] || 'pointer';
     else if (hit.type === 'ann-resize')
@@ -5197,7 +5373,8 @@ function renderSymbolProps(container, node) {
             `<div class="prop-group"><label>X</label><input type="number" id="p-x" value="${Math.round(node.x)}"></div>
     <div class="prop-group"><label>Y</label><input type="number" id="p-y" value="${Math.round(node.y)}"></div>
     <div class="prop-group"><label>Width</label><input type="number" id="p-w" value="${Math.round(node.width)}"></div>
-    <div class="prop-group"><label>Height</label><input type="number" id="p-h" value="${Math.round(node.height)}"></div>`,
+    <div class="prop-group"><label>Height</label><input type="number" id="p-h" value="${Math.round(node.height)}"></div>
+    <div class="prop-group"><label>Rotation</label><input type="number" id="p-rot" min="0" max="360" step="1" value="${Math.round((node.rotation || 0) * 100) / 100}"></div>`,
         ) +
         propSection(
             'layer',
@@ -5244,6 +5421,13 @@ function renderSymbolProps(container, node) {
         'p-h',
         (v) => {
             node.height = Math.max(16, +v || 16);
+        },
+        true,
+    );
+    bindPropInput(
+        'p-rot',
+        (v) => {
+            node.rotation = (((+v || 0) % 360) + 360) % 360 || undefined;
         },
         true,
     );
@@ -5294,7 +5478,8 @@ function renderNodeProps(container, node) {
             `<div class="prop-group"><label>X</label><input type="number" id="p-x" value="${Math.round(node.x)}"></div>
     <div class="prop-group"><label>Y</label><input type="number" id="p-y" value="${Math.round(node.y)}"></div>
     <div class="prop-group"><label>Width</label><input type="number" id="p-w" value="${Math.round(node.width)}"></div>
-    <div class="prop-group"><label>Height</label><input type="number" id="p-h" value="${Math.round(node.height)}"></div>`,
+    <div class="prop-group"><label>Height</label><input type="number" id="p-h" value="${Math.round(node.height)}"></div>
+    <div class="prop-group"><label>Rotation</label><input type="number" id="p-rot" min="0" max="360" step="1" value="${Math.round((node.rotation || 0) * 100) / 100}"></div>`,
         ) +
         propSection(
             'layer',
@@ -5370,6 +5555,13 @@ function renderNodeProps(container, node) {
         'p-h',
         (v) => {
             node.height = Math.max(20, +v || 20);
+        },
+        true,
+    );
+    bindPropInput(
+        'p-rot',
+        (v) => {
+            node.rotation = (((+v || 0) % 360) + 360) % 360 || undefined;
         },
         true,
     );
@@ -5471,7 +5663,8 @@ function renderTableProps(container, node) {
             `<div class="prop-group"><label>X</label><input type="number" id="p-x" value="${Math.round(node.x)}"></div>
     <div class="prop-group"><label>Y</label><input type="number" id="p-y" value="${Math.round(node.y)}"></div>
     <div class="prop-group"><label>Width</label><input type="number" id="p-w" value="${Math.round(node.width)}"></div>
-    <div class="prop-group"><label>Height</label><input type="number" id="p-h" value="${Math.round(node.height)}"></div>`,
+    <div class="prop-group"><label>Height</label><input type="number" id="p-h" value="${Math.round(node.height)}"></div>
+    <div class="prop-group"><label>Rotation</label><input type="number" id="p-rot" min="0" max="360" step="1" value="${Math.round((node.rotation || 0) * 100) / 100}"></div>`,
         ) +
         propSection(
             'layer',
@@ -5602,6 +5795,13 @@ function renderTableProps(container, node) {
         'p-h',
         (v) => {
             node.height = Math.max(20, +v || 20);
+        },
+        true,
+    );
+    bindPropInput(
+        'p-rot',
+        (v) => {
+            node.rotation = (((+v || 0) % 360) + 360) % 360 || undefined;
         },
         true,
     );
