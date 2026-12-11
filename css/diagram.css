@@ -1581,6 +1581,42 @@ kbd {
     color: #475569;
 }
 
+.color-none-btn {
+    font-size: 14px;
+    padding: 2px 5px;
+    background: none;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    color: #94a3b8;
+    font-family: inherit;
+}
+
+.color-none-btn:hover {
+    color: #475569;
+}
+
+.color-none-btn.active {
+    color: #dc2626;
+    background: #fee2e2;
+}
+
+.color-save-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+/* Swatch for the "none" colour: white with a red diagonal slash */
+.color-swatch-none {
+    background: linear-gradient(
+        to top right,
+        transparent calc(50% - 1px),
+        #dc2626 calc(50% - 1px),
+        #dc2626 calc(50% + 1px),
+        transparent calc(50% + 1px)
+    ) #fff !important;
+}
+
 /* ---- Shared colour picker section ---- */
 .color-shared-section {
     margin-top: 6px;

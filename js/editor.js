@@ -1969,7 +1969,8 @@ function renderEdgeGroup(edge) {
         const lineEl = svgEl('path', pathAttrs);
         lineEl.style.stroke = strokeColor;
         lineEl.style.strokeWidth = strokeWidth;
-        lineEl.style.color = strokeColor;
+        lineEl.style.color =
+            strokeColor === 'none' ? 'transparent' : strokeColor;
         applyStrokeStyle(lineEl, edge.strokeStyle);
         g.appendChild(lineEl);
 
@@ -2008,7 +2009,8 @@ function renderEdgeGroup(edge) {
         const lineEl = svgEl('polyline', lineAttrs);
         lineEl.style.stroke = strokeColor;
         lineEl.style.strokeWidth = strokeWidth;
-        lineEl.style.color = strokeColor;
+        lineEl.style.color =
+            strokeColor === 'none' ? 'transparent' : strokeColor;
         applyStrokeStyle(lineEl, edge.strokeStyle);
         g.appendChild(lineEl);
 
@@ -2223,7 +2225,8 @@ function renderLineGroup(line) {
         const lineEl = svgEl('path', pathAttrs);
         lineEl.style.stroke = strokeColor;
         lineEl.style.strokeWidth = strokeWidth;
-        lineEl.style.color = strokeColor;
+        lineEl.style.color =
+            strokeColor === 'none' ? 'transparent' : strokeColor;
         applyStrokeStyle(lineEl, line.strokeStyle);
         g.appendChild(lineEl);
         if (line.label) {
@@ -2257,7 +2260,8 @@ function renderLineGroup(line) {
         const lineEl = svgEl('polyline', lineAttrs);
         lineEl.style.stroke = strokeColor;
         lineEl.style.strokeWidth = strokeWidth;
-        lineEl.style.color = strokeColor;
+        lineEl.style.color =
+            strokeColor === 'none' ? 'transparent' : strokeColor;
         applyStrokeStyle(lineEl, line.strokeStyle);
         g.appendChild(lineEl);
         if (line.label) {
@@ -4342,7 +4346,18 @@ function nodeToRings(node) {
 
 /** Convert a node's rings to a polygon-clipping MultiPolygon (rings treated as even-odd). */
 function nodeToMultiPolygon(node) {
-    const rings = nodeToRings(node).map((r) => [...r, r[0]]);
+    // Rings are computed unrotated; rotate into world space so boolean ops use the visible geometry
+    const c = nodeCenter(node);
+    const rot = node.rotation || 0;
+    const rings = nodeToRings(node).map((r) => {
+        const pts = rot
+            ? r.map(([px, py]) => {
+                  const q = rotatePoint({ x: px, y: py }, c, rot);
+                  return [q.x, q.y];
+              })
+            : r;
+        return [...pts, pts[0]];
+    });
     if (node.shape !== 'polygon') return [rings];
     // Rebuild polygons from even-odd rings: union of XOR keeps holes correct
     let acc = null;
@@ -4429,6 +4444,8 @@ function shapeBoolean(op) {
     second.width = w;
     second.height = h;
     second.rings = rings;
+    // Result geometry is already in world space
+    delete second.rotation;
 
     // Edges between the two shapes vanish; others follow the merged shape on add
     for (const [eid, edge] of [...state.edges]) {
@@ -5104,9 +5121,12 @@ function bindPropSectionToggles(container) {
 /** Helper: render a colour picker row and bind it to an object property. */
 function colorRow(id, label, currentValue, defaultValue) {
     const val = currentValue || defaultValue;
+    const swatchCls =
+        val === 'none' ? 'color-swatch-dot color-swatch-none' : 'color-swatch-dot';
+    const swatchBg = val === 'none' ? '' : `background:${val}`;
     return `<div class="color-target-row" data-color-id="${id}" data-default="${defaultValue}" data-value="${val}">
   <button class="color-target-btn" title="Select ${label}">
-    <span class="color-swatch-dot" id="${id}-swatch" style="background:${val}"></span>
+    <span class="${swatchCls}" id="${id}-swatch" style="${swatchBg}"></span>
     ${label}
   </button>
 </div>`;
@@ -5126,6 +5146,7 @@ function colorSharedPicker() {
       <span class="color-pick-swatch" id="shared-color-swatch"></span>
     </label>
     <span class="color-hex-display" id="shared-color-hex"></span>
+    <button class="color-none-btn" id="shared-none-color" title="No colour (transparent, independent of opacity)">⊘</button>
     <button class="color-reset-btn" id="shared-reset-color" title="Reset colour">↺</button>
     <button class="color-save-btn" id="shared-save-pal" title="Save colour to palette">+</button>
   </div>
@@ -5162,11 +5183,29 @@ function bindColorPanel(container, rows) {
     const pickSwatch = document.getElementById('shared-color-swatch');
     const hexDisplay = document.getElementById('shared-color-hex');
     const resetBtn = document.getElementById('shared-reset-color');
+    const noneBtn = document.getElementById('shared-none-color');
     const savePal = document.getElementById('shared-save-pal');
     const palStrip = document.getElementById('shared-palette');
     if (!input) return;
 
     let activeRow = null;
+
+    // Shows a colour (or "none") in the shared picker and the row swatch
+    function showColor(hex, rowId) {
+        const isNone = hex === 'none';
+        for (const el of [
+            pickSwatch,
+            document.getElementById(`${rowId}-swatch`),
+        ]) {
+            if (!el) continue;
+            el.style.background = isNone ? '' : hex;
+            el.classList.toggle('color-swatch-none', isNone);
+        }
+        hexDisplay.textContent = hex;
+        if (!isNone) input.value = hex;
+        if (noneBtn) noneBtn.classList.toggle('active', isNone);
+        if (savePal) savePal.disabled = isNone;
+    }
 
     function activate(rowDef) {
         activeRow = rowDef;
@@ -5180,9 +5219,7 @@ function bindColorPanel(container, rows) {
             `.color-target-row[data-color-id="${rowDef.id}"]`,
         );
         const hex = (rowEl && rowEl.dataset.value) || rowDef.defaultValue;
-        input.value = hex;
-        pickSwatch.style.background = hex;
-        hexDisplay.textContent = hex;
+        showColor(hex, rowDef.id);
     }
 
     function applyColor(hex) {
@@ -5192,11 +5229,7 @@ function bindColorPanel(container, rows) {
             `.color-target-row[data-color-id="${activeRow.id}"]`,
         );
         if (rowEl) rowEl.dataset.value = hex;
-        const swatch = document.getElementById(`${activeRow.id}-swatch`);
-        if (swatch) swatch.style.background = hex;
-        pickSwatch.style.background = hex;
-        hexDisplay.textContent = hex;
-        input.value = hex;
+        showColor(hex, activeRow.id);
         render();
     }
 
@@ -5230,14 +5263,18 @@ function bindColorPanel(container, rows) {
                 `.color-target-row[data-color-id="${activeRow.id}"]`,
             );
             if (rowEl) rowEl.dataset.value = activeRow.defaultValue;
-            const swatch = document.getElementById(`${activeRow.id}-swatch`);
-            if (swatch) swatch.style.background = activeRow.defaultValue;
-            input.value = activeRow.defaultValue;
-            pickSwatch.style.background = activeRow.defaultValue;
-            hexDisplay.textContent = activeRow.defaultValue;
+            showColor(activeRow.defaultValue, activeRow.id);
             pushHistory();
             render();
             updatePropertiesPanel();
+        });
+    }
+
+    if (noneBtn) {
+        noneBtn.addEventListener('click', () => {
+            if (!activeRow) return;
+            applyColor('none');
+            pushHistory();
         });
     }
 
@@ -5249,7 +5286,7 @@ function bindColorPanel(container, rows) {
     if (savePal) {
         savePal.addEventListener('click', () => {
             const color = input.value;
-            if (!color) return;
+            if (!color || hexDisplay.textContent === 'none') return;
             const pal = state.palette;
             if (pal.indexOf(color) !== -1) return;
             if (pal.length < 6) {

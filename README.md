@@ -516,6 +516,7 @@ Colour properties (Fill, Stroke, Label colour, etc.) are grouped in the **Style*
 | Open colour picker | Click the colour swatch button (the active row's colour is pre-loaded) |
 | Apply palette colour | Click any filled palette swatch |
 | Reset to default | Click the **↺** button to reset the active colour property to its default |
+| No colour | Click the **⊘** button to set the active fill, stroke or label colour to *none* (fully transparent, independent of the Opacity setting). *None* cannot be saved to the palette |
 | Save to palette | Click the **`+`** button to save the current colour — up to 6 slots |
 | Replace oldest | When all 6 slots are filled, saving a new colour replaces the oldest |
 | Palette scope | The palette is **per-tab** — each diagram tab has its own saved colours |
