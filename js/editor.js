@@ -475,6 +475,7 @@ function newDiagram() {
     loadTabToLiveState(0);
     state.diagramName = null;
     state.dirty = false;
+    lastCurveStyle = 'orthogonal';
     drag = null;
     panDrag = null;
     clearInlineEditor();
@@ -1222,7 +1223,7 @@ function getEdgeAt(x, y, threshold = 8) {
     for (const edge of state.edges.values()) {
         if (!isLayerVisible(edge.layerId)) continue;
         if (isLayerLocked(edge.layerId)) continue;
-        const pts = edgePoints(edge);
+        const pts = edgePath(edge);
         if (!pts) continue;
         for (let i = 0; i < pts.length - 1; i++) {
             if (
@@ -1241,45 +1242,218 @@ function getEdgeAt(x, y, threshold = 8) {
     return null;
 }
 
-/** Returns the ordered list of points for an edge: [p1, ...waypoints, p2] */
-function edgePoints(edge) {
+const PORT_SIDES = ['n', 'e', 's', 'w'];
+const PORT_VEC = {
+    n: { x: 0, y: -1 },
+    e: { x: 1, y: 0 },
+    s: { x: 0, y: 1 },
+    w: { x: -1, y: 0 },
+};
+const PORT_LABELS = { n: 'Top', e: 'Right', s: 'Bottom', w: 'Left' };
+const PORT_SNAP_RADIUS = 12;
+const ORTHO_STUB = 20;
+
+/** Nearest axis-aligned unit vector for v. */
+function snapAxis(v) {
+    return Math.abs(v.x) >= Math.abs(v.y)
+        ? { x: v.x >= 0 ? 1 : -1, y: 0 }
+        : { x: 0, y: v.y >= 0 ? 1 : -1 };
+}
+
+/** Outward world-space axis direction of a node's port side (accounts for rotation). */
+function portWorldDir(node, side) {
+    return snapAxis(
+        rotatePoint(PORT_VEC[side], { x: 0, y: 0 }, node.rotation || 0),
+    );
+}
+
+/** World position of a node's port: where the outline meets the side axis through the centre. */
+function portPoint(node, side) {
+    const c = nodeCenter(node);
+    const v = PORT_VEC[side];
+    return borderIntersect(
+        node,
+        fromNodeLocal(node, { x: c.x + v.x * 1e4, y: c.y + v.y * 1e4 }),
+    );
+}
+
+/** Port of `node` within snapping distance of (x,y), or null. */
+function portAt(node, x, y) {
+    if (node.shape === 'table') return null;
+    let best = null,
+        bestD = PORT_SNAP_RADIUS;
+    for (const side of PORT_SIDES) {
+        const pt = portPoint(node, side);
+        const d = Math.hypot(x - pt.x, y - pt.y);
+        if (d <= bestD) {
+            bestD = d;
+            best = side;
+        }
+    }
+    return best;
+}
+
+/**
+ * Resolve one connector endpoint: its world point and outward direction.
+ * Precedence: table row anchor, explicit port, anchor offset, then (for orthogonal
+ * connectors) an automatically chosen side, else the border point toward `aim`.
+ */
+function resolveEdgeEnd(edge, which, node, aim) {
+    const rowIndex = which === 'from' ? edge.fromRowIndex : edge.toRowIndex;
+    const port = which === 'from' ? edge.fromPort : edge.toPort;
+    const offset =
+        which === 'from' ? edge.fromAnchorOffset : edge.toAnchorOffset;
+    const ortho = edge.curveStyle === 'orthogonal';
+    const geom = edgeAnchorGeom(node, rowIndex);
+    const center = nodeCenter(node);
+
+    if (isTableRowAnchor(node, rowIndex)) {
+        const pt = edgeAnchorBorderPoint(node, rowIndex, aim);
+        return { pt, dir: snapAxis({ x: pt.x - center.x, y: 0 }) };
+    }
+    if (port) return { pt: portPoint(node, port), dir: portWorldDir(node, port) };
+    if (offset) {
+        const gc = anchorCenter(node, geom);
+        const o = rotatePoint(
+            { x: offset.dx, y: offset.dy },
+            { x: 0, y: 0 },
+            node.rotation || 0,
+        );
+        const pt = edgeAnchorBorderPoint(node, rowIndex, {
+            x: gc.x + o.x,
+            y: gc.y + o.y,
+        });
+        return { pt, dir: snapAxis({ x: pt.x - center.x, y: pt.y - center.y }) };
+    }
+    if (ortho) {
+        const la = toNodeLocal(node, aim);
+        const side =
+            Math.abs(la.x - center.x) >= Math.abs(la.y - center.y)
+                ? la.x >= center.x
+                    ? 'e'
+                    : 'w'
+                : la.y >= center.y
+                  ? 's'
+                  : 'n';
+        return { pt: portPoint(node, side), dir: portWorldDir(node, side) };
+    }
+    const pt = edgeAnchorBorderPoint(node, rowIndex, aim);
+    return { pt, dir: snapAxis({ x: pt.x - center.x, y: pt.y - center.y }) };
+}
+
+/** Control geometry for an edge: points [p1, ...waypoints, p2] plus end directions. */
+function edgeGeometry(edge) {
     const from = state.nodes.get(edge.from);
     const to = state.nodes.get(edge.to);
     if (!from || !to) return null;
     const wps = edge.waypoints || [];
     const fromGeom = edgeAnchorGeom(from, edge.fromRowIndex);
     const toGeom = edgeAnchorGeom(to, edge.toRowIndex);
-    // Determine aim targets for borderIntersect, honouring anchor offsets
-    let fromAim, toAim;
-    // Anchor offsets are stored in the node's local frame so they follow rotation
-    if (edge.fromAnchorOffset) {
-        const fc = anchorCenter(from, fromGeom);
-        const o = rotatePoint(
-            { x: edge.fromAnchorOffset.dx, y: edge.fromAnchorOffset.dy },
-            { x: 0, y: 0 },
-            from.rotation || 0,
-        );
-        fromAim = { x: fc.x + o.x, y: fc.y + o.y };
-    } else {
-        fromAim = wps.length > 0 ? wps[0] : anchorCenter(to, toGeom);
+    const fromAim = wps.length > 0 ? wps[0] : anchorCenter(to, toGeom);
+    const toAim =
+        wps.length > 0 ? wps[wps.length - 1] : anchorCenter(from, fromGeom);
+    const e1 = resolveEdgeEnd(edge, 'from', from, fromAim);
+    const e2 = resolveEdgeEnd(edge, 'to', to, toAim);
+    return { pts: [e1.pt, ...wps, e2.pt], d1: e1.dir, d2: e2.dir };
+}
+
+/** Returns the ordered list of points for an edge: [p1, ...waypoints, p2] */
+function edgePoints(edge) {
+    const g = edgeGeometry(edge);
+    return g ? g.pts : null;
+}
+
+/** Drop duplicate and collinear points from a rectilinear polyline. */
+function simplifyOrtho(pts) {
+    const out = [];
+    for (const p of pts) {
+        const last = out[out.length - 1];
+        if (last && Math.abs(last.x - p.x) < 0.01 && Math.abs(last.y - p.y) < 0.01)
+            continue;
+        out.push(p);
     }
-    if (edge.toAnchorOffset) {
-        const tc = anchorCenter(to, toGeom);
-        const o = rotatePoint(
-            { x: edge.toAnchorOffset.dx, y: edge.toAnchorOffset.dy },
-            { x: 0, y: 0 },
-            to.rotation || 0,
-        );
-        toAim = { x: tc.x + o.x, y: tc.y + o.y };
-    } else {
-        toAim =
-            wps.length > 0
-                ? wps[wps.length - 1]
-                : anchorCenter(from, fromGeom);
+    for (let i = out.length - 2; i > 0; i--) {
+        const a = out[i - 1],
+            b = out[i],
+            c = out[i + 1];
+        const sameX = Math.abs(a.x - b.x) < 0.01 && Math.abs(b.x - c.x) < 0.01;
+        const sameY = Math.abs(a.y - b.y) < 0.01 && Math.abs(b.y - c.y) < 0.01;
+        if (sameX || sameY) out.splice(i, 1);
     }
-    const p1 = edgeAnchorBorderPoint(from, edge.fromRowIndex, fromAim);
-    const p2 = edgeAnchorBorderPoint(to, edge.toRowIndex, toAim);
-    return [p1, ...wps, p2];
+    return out;
+}
+
+/** Right-angle route between two ends leaving along d1 and arriving against d2. */
+function orthoAuto(p1, d1, p2, d2) {
+    const S = ORTHO_STUB;
+    const dot = (a, b) => a.x * b.x + a.y * b.y;
+    const A = { x: p1.x + d1.x * S, y: p1.y + d1.y * S };
+    const B = { x: p2.x + d2.x * S, y: p2.y + d2.y * S };
+    const h1 = d1.x !== 0,
+        h2 = d2.x !== 0;
+    if (h1 !== h2) {
+        const corner = h1 ? { x: p2.x, y: p1.y } : { x: p1.x, y: p2.y };
+        if (
+            dot({ x: corner.x - p1.x, y: corner.y - p1.y }, d1) >= 1 &&
+            dot({ x: corner.x - p2.x, y: corner.y - p2.y }, d2) >= 1
+        )
+            return [p1, corner, p2];
+        const c2 = h1 ? { x: B.x, y: A.y } : { x: A.x, y: B.y };
+        return [p1, A, c2, B, p2];
+    }
+    if (dot(d1, d2) < 0) {
+        if (dot({ x: p2.x - p1.x, y: p2.y - p1.y }, d1) >= 2 * S) {
+            if (h1) {
+                const mx = (p1.x + p2.x) / 2;
+                return [p1, { x: mx, y: p1.y }, { x: mx, y: p2.y }, p2];
+            }
+            const my = (p1.y + p2.y) / 2;
+            return [p1, { x: p1.x, y: my }, { x: p2.x, y: my }, p2];
+        }
+        if (h1) {
+            const my = (p1.y + p2.y) / 2;
+            return [p1, A, { x: A.x, y: my }, { x: B.x, y: my }, B, p2];
+        }
+        const mx = (p1.x + p2.x) / 2;
+        return [p1, A, { x: mx, y: A.y }, { x: mx, y: B.y }, B, p2];
+    }
+    if (h1) {
+        const x = d1.x > 0 ? Math.max(A.x, B.x) : Math.min(A.x, B.x);
+        return [p1, { x, y: p1.y }, { x, y: p2.y }, p2];
+    }
+    const y = d1.y > 0 ? Math.max(A.y, B.y) : Math.min(A.y, B.y);
+    return [p1, { x: p1.x, y }, { x: p2.x, y }, p2];
+}
+
+/** Route through manual waypoints using right-angle elbows between them. */
+function orthoVia(pts, d1, d2) {
+    const S = ORTHO_STUB;
+    const p1 = pts[0],
+        p2 = pts[pts.length - 1];
+    const A = { x: p1.x + d1.x * S, y: p1.y + d1.y * S };
+    const B = { x: p2.x + d2.x * S, y: p2.y + d2.y * S };
+    const targets = [...pts.slice(1, -1), B];
+    const path = [p1, A];
+    let horizontal = d1.x !== 0;
+    for (const t of targets) {
+        const a = path[path.length - 1];
+        const corner = horizontal ? { x: t.x, y: a.y } : { x: a.x, y: t.y };
+        path.push(corner, t);
+    }
+    path.push(p2);
+    return path;
+}
+
+/** Visible polyline of an edge: orthogonal edges are expanded to right-angle routes. */
+function edgePath(edge) {
+    const g = edgeGeometry(edge);
+    if (!g) return null;
+    if (edge.curveStyle !== 'orthogonal') return g.pts;
+    const route =
+        g.pts.length === 2
+            ? orthoAuto(g.pts[0], g.d1, g.pts[1], g.d2)
+            : orthoVia(g.pts, g.d1, g.d2);
+    return simplifyOrtho(route);
 }
 
 /** Returns the point at 50% of the total arc length of a polyline. */
@@ -1912,7 +2086,7 @@ function renderNodeGroup(node) {
 
 /** Build and return an SVG <g> for a single edge (returns null if endpoints missing). */
 function renderEdgeGroup(edge) {
-    const pts = edgePoints(edge);
+    const pts = edgePath(edge);
     if (!pts) return null;
     const sel = state.selected.has(edge.id);
     const curved = edge.curveStyle === 'curved';
@@ -2450,6 +2624,7 @@ function getLineAt(x, y, threshold = 8) {
 // Interaction — drag state machine
 // ============================================================
 let drag = null; // Active draw/move/resize drag descriptor
+let lastCurveStyle = 'orthogonal'; // routing mode applied to newly drawn connectors
 let panDrag = null; // Active pan descriptor (right-mouse-button)
 
 // Manual double-click tracking for the select tool.
@@ -2945,14 +3120,18 @@ function connectorMouseDown(p, hit) {
     if (!node) return;
     const fromRowIndex =
         node.shape === 'table' ? tableCellIndexAt(node, p.y) : undefined;
+    const fromPort = portAt(node, p.x, p.y) || undefined;
     drag = {
         type: 'draw-edge',
         fromId: node.id,
         fromRowIndex,
+        fromPort,
         startX: p.x,
         startY: p.y,
     };
-    const fc = edgeAnchorBorderPoint(node, fromRowIndex, p);
+    const fc = fromPort
+        ? portPoint(node, fromPort)
+        : edgeAnchorBorderPoint(node, fromRowIndex, p);
     uiLayer.appendChild(
         svgEl('line', {
             id: 'tmp',
@@ -3187,11 +3366,24 @@ function dragMove(p) {
                     if (drag.which === 'from') {
                         edge.fromRowIndex = idx;
                         edge.fromAnchorOffset = undefined;
+                        edge.fromPort = undefined;
                     } else {
                         edge.toRowIndex = idx;
                         edge.toAnchorOffset = undefined;
+                        edge.toPort = undefined;
+                    }
+                } else if (portAt(node, p.x, p.y)) {
+                    const side = portAt(node, p.x, p.y);
+                    if (drag.which === 'from') {
+                        edge.fromPort = side;
+                        edge.fromAnchorOffset = undefined;
+                    } else {
+                        edge.toPort = side;
+                        edge.toAnchorOffset = undefined;
                     }
                 } else {
+                    if (drag.which === 'from') edge.fromPort = undefined;
+                    else edge.toPort = undefined;
                     const c = nodeCenter(node);
                     const o = rotatePoint(
                         { x: snapVal(p.x) - c.x, y: snapVal(p.y) - c.y },
@@ -3204,6 +3396,10 @@ function dragMove(p) {
                 }
                 drag.moved = true;
                 render();
+                showPortHints([node], {
+                    nodeId: node.id,
+                    side: portAt(node, p.x, p.y),
+                });
             }
         }
         return;
@@ -3299,11 +3495,19 @@ function dragMove(p) {
         if (!tmp) return;
         const from = state.nodes.get(drag.fromId);
         if (!from) return;
-        const p1 = edgeAnchorBorderPoint(from, drag.fromRowIndex, p);
+        const p1 = drag.fromPort
+            ? portPoint(from, drag.fromPort)
+            : edgeAnchorBorderPoint(from, drag.fromRowIndex, p);
+        const tp = portTargetAt(p.x, p.y, drag.fromId);
+        const end = tp.side ? portPoint(tp.node, tp.side) : p;
         tmp.setAttribute('x1', p1.x);
         tmp.setAttribute('y1', p1.y);
-        tmp.setAttribute('x2', p.x);
-        tmp.setAttribute('y2', p.y);
+        tmp.setAttribute('x2', end.x);
+        tmp.setAttribute('y2', end.y);
+        showPortHints(
+            tp.node ? [from, tp.node] : [from],
+            tp.node && { nodeId: tp.node.id, side: tp.side },
+        );
         // Highlight hovered target
         clearClass('connector-hover');
         const target = getNodeAt(p.x, p.y);
@@ -3451,8 +3655,14 @@ function dragEnd(p) {
             layerId: state.activeLayerId,
         };
         if (d.fromRowIndex !== undefined) edge.fromRowIndex = d.fromRowIndex;
+        if (d.fromPort) edge.fromPort = d.fromPort;
         if (target.shape === 'table')
             edge.toRowIndex = tableCellIndexAt(target, p.y);
+        else {
+            const toPort = portAt(target, p.x, p.y);
+            if (toPort) edge.toPort = toPort;
+        }
+        if (lastCurveStyle !== 'straight') edge.curveStyle = lastCurveStyle;
         state.edges.set(id, edge);
         state.selected.clear();
         state.selected.add(id);
@@ -3780,7 +3990,7 @@ function startInlineEdit(id, type, opts) {
     } else if (type === 'edge') {
         item = state.edges.get(id);
         if (!item) return;
-        const pts = edgePoints(item);
+        const pts = edgePath(item);
         if (!pts) return;
         const mid = pathMidpoint(pts);
         cx = mid.x;
@@ -4457,10 +4667,10 @@ function shapeBoolean(op) {
             state.edges.delete(eid);
         } else if (f) {
             edge.from = second.id;
-            edge.fromRowIndex = edge.fromAnchorOffset = undefined;
+            edge.fromRowIndex = edge.fromAnchorOffset = edge.fromPort = undefined;
         } else {
             edge.to = second.id;
-            edge.toRowIndex = edge.toAnchorOffset = undefined;
+            edge.toRowIndex = edge.toAnchorOffset = edge.toPort = undefined;
         }
     }
     state.nodes.delete(first.id);
@@ -4912,6 +5122,38 @@ const resizeCursors = {
     sw: 'sw-resize',
 };
 
+function clearPortHints() {
+    uiLayer.querySelectorAll('.port-hint').forEach((el) => el.remove());
+}
+
+/** Draw port dots for the given nodes; `active` = {nodeId, side} highlights one. */
+function showPortHints(nodes, active) {
+    clearPortHints();
+    for (const node of nodes) {
+        if (!node || node.shape === 'table') continue;
+        for (const side of PORT_SIDES) {
+            const pt = portPoint(node, side);
+            const isActive =
+                active && active.nodeId === node.id && active.side === side;
+            uiLayer.appendChild(
+                svgEl('circle', {
+                    cx: pt.x,
+                    cy: pt.y,
+                    r: isActive ? 6 : 4,
+                    class: 'port-hint' + (isActive ? ' active' : ''),
+                }),
+            );
+        }
+    }
+}
+
+/** Node under (x,y) and its snapped port, for connector-tool hover feedback. */
+function portTargetAt(x, y, excludeId) {
+    const node = getNodeAt(x, y);
+    if (!node || node.id === excludeId) return { node: null, side: null };
+    return { node, side: portAt(node, x, y) };
+}
+
 function clearRotateHint() {
     uiLayer.querySelectorAll('.rotate-handle').forEach((el) => el.remove());
 }
@@ -4951,6 +5193,13 @@ function showRotateHint(node, p) {
 function updateCursor(p) {
     if (state.tool !== 'select') {
         svg.style.cursor = 'crosshair';
+        if (state.tool === 'connector') {
+            const node = getNodeAt(p.x, p.y);
+            showPortHints(
+                node ? [node] : [],
+                node && { nodeId: node.id, side: portAt(node, p.x, p.y) },
+            );
+        }
         return;
     }
     const hit = hitTest(p.x, p.y);
@@ -5907,12 +6156,24 @@ function renderEdgeProps(container, edge) {
     const curveOpts = [
         ['straight', 'Straight'],
         ['curved', 'Curved'],
+        ['orthogonal', 'Orthogonal'],
     ]
         .map(
             ([v, l]) =>
                 `<option value="${v}"${curveStyle === v ? ' selected' : ''}>${l}</option>`,
         )
         .join('');
+    const portSelectHtml = (which, node, current) => {
+        const rowIdx = which === 'from' ? edge.fromRowIndex : edge.toRowIndex;
+        if (!node || isTableRowAnchor(node, rowIdx)) return '';
+        const opts = [['', 'Auto'], ...PORT_SIDES.map((k) => [k, PORT_LABELS[k]])]
+            .map(
+                ([v, l]) =>
+                    `<option value="${v}"${(current || '') === v ? ' selected' : ''}>${l}</option>`,
+            )
+            .join('');
+        return `<div class="prop-group"><label>${which === 'from' ? 'From port' : 'To port'}</label><select id="p-${which}-port">${opts}</select></div>`;
+    };
 
     // For edges attached to a Table shape, offer a row/header picker so the
     // connector can bind to a specific cell instead of the whole shape.
@@ -5951,8 +6212,11 @@ function renderEdgeProps(container, edge) {
     <div class="prop-group"><label>Label</label><input type="text" id="p-label" value="${esc(edge.label || '')}"></div>
     <div class="prop-group"><label>From</label><span class="prop-value">${esc(nodeDisplayName(fromNode) || edge.from)}</span></div>
     ${rowSelectHtml('from', fromNode, edge.fromRowIndex)}
+    ${portSelectHtml('from', fromNode, edge.fromPort)}
     <div class="prop-group"><label>To</label><span class="prop-value">${esc(nodeDisplayName(toNode) || edge.to)}</span></div>
-    ${rowSelectHtml('to', toNode, edge.toRowIndex)}`,
+    ${rowSelectHtml('to', toNode, edge.toRowIndex)}
+    ${portSelectHtml('to', toNode, edge.toPort)}
+    ${curveStyle === 'orthogonal' ? '<div class="prop-group"><label></label><button id="p-reroute" title="Discard manual corners and route automatically">Re-route</button></div>' : ''}`,
         ) +
         propSection(
             'style',
@@ -5974,9 +6238,34 @@ function renderEdgeProps(container, edge) {
     bindMarkerDropdown(container, 'p-end-marker',   (v) => { edge.endMarker = v; });
     document.getElementById('p-curve-style').addEventListener('change', (e) => {
         edge.curveStyle = e.target.value;
+        lastCurveStyle = edge.curveStyle;
         pushHistory();
         render();
+        updatePropertiesPanel();
     });
+    ['from', 'to'].forEach((which) => {
+        const sel = document.getElementById(`p-${which}-port`);
+        if (!sel) return;
+        sel.addEventListener('change', (e) => {
+            const v = e.target.value || undefined;
+            if (which === 'from') {
+                edge.fromPort = v;
+                if (v) edge.fromAnchorOffset = undefined;
+            } else {
+                edge.toPort = v;
+                if (v) edge.toAnchorOffset = undefined;
+            }
+            pushHistory();
+            render();
+        });
+    });
+    const rerouteBtn = document.getElementById('p-reroute');
+    if (rerouteBtn)
+        rerouteBtn.addEventListener('click', () => {
+            edge.waypoints = [];
+            pushHistory();
+            render();
+        });
     ['from', 'to'].forEach((which) => {
         const sel = document.getElementById(`p-${which}-row`);
         if (!sel) return;
@@ -6490,6 +6779,7 @@ function esc(str) {
 function setTool(tool) {
     state.tool = tool;
     clearInlineEditor();
+    clearPortHints();
     clearClass('connector-hover');
     document.querySelectorAll('.tool-btn').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.tool === tool);

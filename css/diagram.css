@@ -1029,7 +1029,7 @@ input.inline-input {
 #right-panel {
     display: flex;
     flex-direction: column;
-    width: 210px;
+    width: 300px;
     flex-shrink: 0;
     border-left: 1px solid #e2e8f0;
     overflow: hidden;
@@ -1066,6 +1066,7 @@ input.inline-input {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    overflow-x: hidden;
 }
 
 .no-selection {
@@ -2201,4 +2202,16 @@ body.presentation-mode #presentation-controls {
 .layer-locked .annotation-text,
 .layer-locked .annotation-bg {
     cursor: default !important;
+}
+
+/* Connector ports shown while drawing/editing connectors */
+.port-hint {
+    fill: #fff;
+    stroke: #2563eb;
+    stroke-width: 1.5;
+    pointer-events: none;
+}
+
+.port-hint.active {
+    fill: #2563eb;
 }

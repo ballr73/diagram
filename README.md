@@ -143,6 +143,15 @@ Connectors can be rendered as smooth curves instead of straight lines:
 
 In curved mode, waypoints act as curve-pull handles — dragging a waypoint reshapes the curve through that point rather than creating a sharp corner.
 
+### Orthogonal connectors and ports
+
+Connectors can be routed with right-angle bends, and attached to a fixed **port** on a shape. Both are optional — existing connectors keep their straight or curved behaviour until you change them.
+
+- **Orthogonal routing**: select a connector and set the **Connector** dropdown to **Orthogonal**. The connector leaves and enters each shape perpendicular to its side and re-routes automatically when shapes move or rotate. New connectors are **Orthogonal** by default; after you pick a different style, that style is used for new connectors until you start a new diagram.
+- **Ports**: with the **Connector** tool, hovering a shape shows port dots at the top, right, bottom and left. Start a connector on a dot, or drop it near one, to bind that end to the port (the dot highlights when it will snap). Ports rotate with the shape. Dragging a selected connector's end handle onto a port binds it; dropping elsewhere on the shape gives a free anchor.
+- **Properties**: **From port** / **To port** choose Auto, Top, Right, Bottom or Left. Table rows keep their own row binding.
+- **Manual corners**: double-click an orthogonal connector to add a waypoint; the connector is routed through it with right angles. Click **Re-route** in the Properties panel to discard waypoints and route automatically.
+
 ### Connector waypoints (corners / curves)
 
 Connectors can be bent or curved using waypoints:
