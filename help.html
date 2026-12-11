@@ -978,6 +978,7 @@
                         <li>Dragging a text annotation</li>
                         <li>Drawing a new shape (start and end corners both snap)</li>
                         <li>Resizing a shape via its handles</li>
+                        <li>Rotating a shape (unless <kbd>Shift</kbd> is held for 22.5° steps)</li>
                         <li>Drawing a line, and dragging line endpoints, connector ends and waypoints</li>
                     </ul>
                     <div class="note">The snap preference is saved automatically and restored the next time you open the editor.</div>
@@ -1114,6 +1115,20 @@
                     <p>
                         Select a shape — eight resize handles appear around it.
                         Drag any handle to resize.
+                    </p>
+
+                    <h3>Rotating</h3>
+                    <p>
+                        Select a shape and hover just outside one of its
+                        corners — a <strong>rotate handle</strong> appears.
+                        Drag it to rotate the shape around its centre.
+                        Hold <kbd>Shift</kbd> to rotate in 22.5° increments.
+                        With <strong>Snap</strong> enabled (and
+                        <kbd>Shift</kbd> not held), rotation snaps to the grid.
+                        Labels rotate with the shape and connectors stay
+                        attached to the same position on it. You can also type
+                        an exact angle in the <strong>Rotation</strong> field of
+                        the Properties panel.
                     </p>
 
                     <h3>Editing Labels</h3>

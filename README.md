@@ -302,6 +302,7 @@ When snap is enabled, the following actions snap to the grid:
 - Dragging a text annotation
 - Drawing a new shape (start corner and end corner both snap)
 - Resizing a shape via its handles
+- Rotating a shape (unless `Shift` is held for 22.5° steps)
 
 The snap preference is saved automatically and restored the next time you open the editor.
 
@@ -373,6 +374,14 @@ Select an element with the **Select** tool and drag it.
 
 ### Resizing
 Select a shape — eight resize handles appear around it. Drag any handle to resize.
+
+### Rotating
+Select a shape and hover just outside one of its corners — a **rotate handle** appears. Drag it to rotate the shape around its centre.
+
+- Hold `Shift` to rotate in 22.5° increments.
+- With **Snap** enabled and `Shift` not held, rotation snaps to the grid.
+- Labels rotate with the shape, and connectors stay attached to the same position on it.
+- Type an exact angle in the **Rotation** field of the Properties panel.
 
 ### Editing Labels
 With the **Select** tool active, **double-click** any shape, annotation, or icon to edit its label inline. Press **Enter** or click elsewhere to confirm; **Escape** to cancel.
