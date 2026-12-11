@@ -1054,6 +1054,23 @@
                         </svg>
                     </button>
                 </div>
+                <div class="tool-group toolbar-separator" id="shape-ops-group">
+                    <button
+                        id="btn-shape-ops-toggle"
+                        class="shape-btn"
+                        title="Add / Subtract shapes (select two overlapping shapes on the same layer)"
+                        disabled
+                    >
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                            <path
+                                d="M2 2h7v3h5v9H7v-3H2z"
+                                stroke="currentColor"
+                                stroke-width="1.5"
+                                stroke-linejoin="round"
+                            />
+                        </svg>
+                    </button>
+                </div>
                 <div class="tool-group toolbar-separator">
                     <button
                         id="btn-group"
@@ -1912,6 +1929,45 @@
             </div>
         </div>
 
+        <!-- Floating add/subtract popup -->
+        <div id="shape-ops-popup" class="align-popup" hidden>
+            <div class="align-popup-row">
+                <button
+                    id="btn-shape-add"
+                    class="align-popup-btn"
+                    title="Add: join the two shapes into one (uses the second shape's style)"
+                >
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <path
+                            d="M2 2h7v3h5v9H7v-3H2z"
+                            fill="currentColor"
+                            opacity="0.8"
+                        />
+                    </svg>
+                </button>
+                <button
+                    id="btn-shape-subtract"
+                    class="align-popup-btn"
+                    title="Subtract: remove the first shape from the second"
+                >
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <path
+                            d="M7 5h7v9H7v-3H5V5z"
+                            fill="currentColor"
+                            opacity="0.8"
+                        />
+                        <path
+                            d="M2 2h7v3h-2v3H5v3H2z"
+                            stroke="currentColor"
+                            stroke-width="1"
+                            stroke-dasharray="2 1.5"
+                            opacity="0.6"
+                        />
+                    </svg>
+                </button>
+            </div>
+        </div>
+
         <!-- Floating align/distribute popup -->
         <div id="align-popup" class="align-popup" hidden>
             <div class="align-popup-row">
@@ -2329,6 +2385,7 @@
         </div>
 
         <script src="icons/manifest.js"></script>
+        <script src="js/polygon-clipping.umd.min.js"></script>
         <script src="js/editor.js"></script>
         <script src="js/gdrive.js"></script>
     </body>

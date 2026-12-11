@@ -66,7 +66,7 @@ jobs:
               run: |
                   TAG=${{ steps.version.outputs.tag }}
                   tar -czf diagram-app.tar.gz \
-                    index.html app.html js/editor.${TAG}.js js/gdrive.${TAG}.js css/diagram.${TAG}.css \
+                    index.html app.html js/editor.${TAG}.js js/gdrive.${TAG}.js js/polygon-clipping.umd.min.js css/diagram.${TAG}.css \
                     css/blog.${TAG}.css css/blog-article.${TAG}.css css/contact.${TAG}.css css/faq.${TAG}.css \
                     css/help.${TAG}.css css/privacy.${TAG}.css css/samples.${TAG}.css css/terms.${TAG}.css \
                     help.html about.html faq.html samples.html privacy.html contact.html terms.html blog.html README.md \
@@ -179,6 +179,7 @@ jobs:
                     --include "articles/blog-azure-network-topologies.html" \
                     --include "js/editor.${TAG}.min.js" \
                     --include "js/gdrive.${TAG}.min.js" \
+                    --include "js/polygon-clipping.umd.min.js" \
                     --include "css/diagram.${TAG}.css" \
                     --include "css/blog.${TAG}.css" \
                     --include "css/blog-article.${TAG}.css" \

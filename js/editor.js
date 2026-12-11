@@ -924,6 +924,25 @@ function shapeVertices(node) {
                 { x: x + w, y },
                 { x: cx, y: y + h },
             ];
+        case 'polygon': {
+            // Largest ring approximates the outline for border intersection
+            let best = null,
+                bestA = -1;
+            for (const ring of node.rings || []) {
+                let a = 0;
+                for (let i = 0; i < ring.length; i++) {
+                    const q = ring[(i + 1) % ring.length];
+                    a += ring[i][0] * q[1] - q[0] * ring[i][1];
+                }
+                if (Math.abs(a) > bestA) {
+                    bestA = Math.abs(a);
+                    best = ring;
+                }
+            }
+            return best
+                ? best.map(([u, v]) => ({ x: x + u * w, y: y + v * h }))
+                : null;
+        }
         default:
             return null;
     }
@@ -1526,6 +1545,24 @@ function createShapeEl(node, sel) {
         case 'merge': {
             const pts = `${x},${y} ${x + w},${y} ${cx},${y + h}`;
             el = svgEl('polygon', { points: pts, class: cls });
+            break;
+        }
+        case 'polygon': {
+            const d = (node.rings || [])
+                .map(
+                    (ring) =>
+                        'M ' +
+                        ring
+                            .map(([u, v]) => `${x + u * w},${y + v * h}`)
+                            .join(' L ') +
+                        ' Z',
+                )
+                .join(' ');
+            el = svgEl('path', {
+                d,
+                class: cls,
+                'fill-rule': 'evenodd',
+            });
             break;
         }
         default: // box
@@ -4064,6 +4101,230 @@ function setItemPos(entry, x, y) {
 }
 
 // ============================================================
+// Add / Subtract shapes
+// ============================================================
+
+/** Sample a cubic bezier into points (excluding the start point). */
+function sampleCubic(p0, p1, p2, p3, n = 16) {
+    const pts = [];
+    for (let i = 1; i <= n; i++) {
+        const t = i / n,
+            m = 1 - t;
+        pts.push([
+            m * m * m * p0[0] + 3 * m * m * t * p1[0] + 3 * m * t * t * p2[0] + t * t * t * p3[0],
+            m * m * m * p0[1] + 3 * m * m * t * p1[1] + 3 * m * t * t * p2[1] + t * t * t * p3[1],
+        ]);
+    }
+    return pts;
+}
+
+/** Sample an elliptical arc around (cx,cy) from angle a0 to a1 (radians, SVG y-down). */
+function sampleArc(cx, cy, rx, ry, a0, a1, n = 24) {
+    const pts = [];
+    for (let i = 0; i <= n; i++) {
+        const a = a0 + ((a1 - a0) * i) / n;
+        pts.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
+    }
+    return pts;
+}
+
+/** Whether a node can take part in add/subtract (plain geometric shapes only). */
+function isBooleanShape(node) {
+    return !!node && node.type !== 'symbol' && node.shape !== 'table';
+}
+
+/** Outline of a node as an array of closed rings ([[x,y],...]) in diagram coordinates. */
+function nodeToRings(node) {
+    const { x, y, width: w, height: h } = node;
+    const cx = x + w / 2,
+        cy = y + h / 2;
+    const shape = node.shape || 'box';
+    const verts = shape === 'polygon' ? null : shapeVertices(node);
+    if (shape === 'polygon') {
+        return (node.rings || []).map((ring) =>
+            ring.map(([u, v]) => [x + u * w, y + v * h]),
+        );
+    }
+    if (verts) return [verts.map((p) => [p.x, p.y])];
+    const PI = Math.PI;
+    switch (shape) {
+        case 'circle':
+            return [sampleArc(cx, cy, w / 2, h / 2, 0, 2 * PI, 48).slice(0, -1)];
+        case 'oval': {
+            const r = h / 2;
+            return [
+                [
+                    ...sampleArc(x + w - r, cy, r, r, -PI / 2, PI / 2, 16),
+                    ...sampleArc(x + r, cy, r, r, PI / 2, (3 * PI) / 2, 16),
+                ],
+            ];
+        }
+        case 'document': {
+            const waveH = Math.max(6, h * 0.12);
+            const by = y + h - waveH;
+            return [
+                [
+                    [x, y],
+                    [x + w, y],
+                    [x + w, by],
+                    ...sampleCubic([x + w, by], [x + w * 0.75, by], [x + w * 0.75, y + h], [x + w * 0.5, y + h]),
+                    ...sampleCubic([x + w * 0.5, y + h], [x + w * 0.25, y + h], [x + w * 0.25, by], [x, by]),
+                ],
+            ];
+        }
+        case 'database': {
+            const ry = Math.max(4, h * 0.15);
+            return [
+                [
+                    ...sampleArc(cx, y + ry, w / 2, ry, PI, 2 * PI, 24),
+                    ...sampleArc(cx, y + h - ry, w / 2, ry, 0, PI, 24),
+                ],
+            ];
+        }
+        case 'wait': {
+            const cr = Math.min(w * 0.55, h * 0.55);
+            return [
+                [
+                    [x, y],
+                    [x + w - cr, y],
+                    ...sampleCubic([x + w - cr, y], [x + w + cr * 0.2, y], [x + w + cr * 0.2, y + h], [x + w - cr, y + h], 24),
+                    [x, y + h],
+                ],
+            ];
+        }
+        default: {
+            const r = Math.min(4, w / 2, h / 2);
+            return [
+                [
+                    ...sampleArc(x + w - r, y + r, r, r, -PI / 2, 0, 4),
+                    ...sampleArc(x + w - r, y + h - r, r, r, 0, PI / 2, 4),
+                    ...sampleArc(x + r, y + h - r, r, r, PI / 2, PI, 4),
+                    ...sampleArc(x + r, y + r, r, r, PI, (3 * PI) / 2, 4),
+                ],
+            ];
+        }
+    }
+}
+
+/** Convert a node's rings to a polygon-clipping MultiPolygon (rings treated as even-odd). */
+function nodeToMultiPolygon(node) {
+    const rings = nodeToRings(node).map((r) => [...r, r[0]]);
+    if (node.shape !== 'polygon') return [rings];
+    // Rebuild polygons from even-odd rings: union of XOR keeps holes correct
+    let acc = null;
+    for (const ring of rings) {
+        const mp = [[ring]];
+        acc = acc ? polygonClipping.xor(acc, mp) : mp;
+    }
+    return acc || [];
+}
+
+/** Selected shape nodes in selection order. */
+function getBooleanSelection() {
+    const nodes = [];
+    for (const id of state.selected) {
+        const n = state.nodes.get(id);
+        if (!n) return null;
+        nodes.push(n);
+    }
+    return nodes.length === 2 ? nodes : null;
+}
+
+/** Whether the current selection can be added/subtracted (two shapes, same layer). */
+function canShapeOps() {
+    const sel = getBooleanSelection();
+    return !!sel && sel.every(isBooleanShape) && sel[0].layerId === sel[1].layerId;
+}
+
+/**
+ * Combine the two selected shapes. 'add' joins them; 'subtract' removes the first
+ * selected shape from the second. The result keeps the second shape's id and style.
+ */
+function shapeBoolean(op) {
+    const sel = getBooleanSelection();
+    if (!sel || !sel.every(isBooleanShape)) return;
+    const [first, second] = sel;
+    if (first.layerId !== second.layerId) {
+        alert('Shapes on different layers cannot be added or subtracted.');
+        return;
+    }
+    if (isLayerLocked(second.layerId)) return;
+
+    const a = nodeToMultiPolygon(first);
+    const b = nodeToMultiPolygon(second);
+    const overlap = polygonClipping.intersection(a, b);
+    if (!overlap.length) {
+        alert('Shapes must overlap to be added or subtracted.');
+        return;
+    }
+    const result =
+        op === 'add'
+            ? polygonClipping.union(b, a)
+            : polygonClipping.difference(b, a);
+    if (!result.length) {
+        alert('Nothing would remain after subtracting.');
+        return;
+    }
+
+    let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+    for (const poly of result)
+        for (const ring of poly)
+            for (const [px, py] of ring) {
+                minX = Math.min(minX, px);
+                minY = Math.min(minY, py);
+                maxX = Math.max(maxX, px);
+                maxY = Math.max(maxY, py);
+            }
+    const w = Math.max(maxX - minX, 1),
+        h = Math.max(maxY - minY, 1);
+    const rings = [];
+    for (const poly of result)
+        for (const ring of poly)
+            rings.push(
+                ring
+                    .slice(0, -1)
+                    .map(([px, py]) => [(px - minX) / w, (py - minY) / h]),
+            );
+
+    second.shape = 'polygon';
+    second.x = minX;
+    second.y = minY;
+    second.width = w;
+    second.height = h;
+    second.rings = rings;
+
+    // Edges between the two shapes vanish; others follow the merged shape on add
+    for (const [eid, edge] of [...state.edges]) {
+        const f = edge.from === first.id,
+            t = edge.to === first.id;
+        if (!f && !t) continue;
+        const other = f ? edge.to : edge.from;
+        if (op === 'subtract' || other === second.id) {
+            state.edges.delete(eid);
+        } else if (f) {
+            edge.from = second.id;
+            edge.fromRowIndex = edge.fromAnchorOffset = undefined;
+        } else {
+            edge.to = second.id;
+            edge.toRowIndex = edge.toAnchorOffset = undefined;
+        }
+    }
+    state.nodes.delete(first.id);
+    for (const g of state.groups.values())
+        g.memberIds = g.memberIds.filter((m) => m !== first.id);
+
+    state.selected.clear();
+    state.selected.add(second.id);
+    pushHistory();
+    render();
+    updatePropertiesPanel();
+    updateToolbarStatus();
+}
+
+// ============================================================
 // Group / Ungroup
 // ============================================================
 
@@ -6322,6 +6583,19 @@ function updateEditButtons() {
     const btnAlignToggle = document.getElementById('btn-align-toggle');
     if (btnAlignToggle) btnAlignToggle.disabled = !canAlign;
 
+    const canOps = canShapeOps();
+    const btnOps = document.getElementById('btn-shape-ops-toggle');
+    if (btnOps) btnOps.disabled = !canOps;
+    ['btn-shape-add', 'btn-shape-subtract'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = !canOps;
+    });
+    if (!canOps) {
+        const opsPopup = document.getElementById('shape-ops-popup');
+        if (opsPopup) opsPopup.hidden = true;
+        if (btnOps) btnOps.classList.remove('active');
+    }
+
     // Update popup buttons' disabled state (popup may be open)
     [
         'btn-align-left',
@@ -7400,6 +7674,38 @@ function init() {
         on('btn-dist-v', 'click', wrapAlign(distributeV));
         on('btn-same-width', 'click', wrapAlign(sameWidth));
         on('btn-same-height', 'click', wrapAlign(sameHeight));
+    })();
+
+    // Add / Subtract — floating popup
+    (function () {
+        const toggleBtn = document.getElementById('btn-shape-ops-toggle');
+        const popup = document.getElementById('shape-ops-popup');
+        if (!toggleBtn || !popup) return;
+        function closePopup() {
+            popup.hidden = true;
+            toggleBtn.classList.remove('active');
+        }
+        toggleBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!popup.hidden) return closePopup();
+            const rect = toggleBtn.getBoundingClientRect();
+            popup.style.left = rect.left + 'px';
+            popup.style.top = rect.bottom + 4 + 'px';
+            popup.hidden = false;
+            toggleBtn.classList.add('active');
+        });
+        document.addEventListener('click', (e) => {
+            if (!popup.hidden && !popup.contains(e.target) && e.target !== toggleBtn)
+                closePopup();
+        });
+        on('btn-shape-add', 'click', () => {
+            closePopup();
+            shapeBoolean('add');
+        });
+        on('btn-shape-subtract', 'click', () => {
+            closePopup();
+            shapeBoolean('subtract');
+        });
     })();
 
     // Z-order
