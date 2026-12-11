@@ -2831,15 +2831,17 @@ function connectorMouseDown(p, hit) {
 // --- Line tool ---
 function lineMouseDown(p) {
     if (isLayerLocked(state.activeLayerId)) return;
-    drag = { type: 'draw-line', startX: p.x, startY: p.y };
+    const sx = snapVal(p.x),
+        sy = snapVal(p.y);
+    drag = { type: 'draw-line', startX: sx, startY: sy };
     uiLayer.appendChild(
         svgEl('line', {
             id: 'tmp',
             class: 'temp-connector',
-            x1: p.x,
-            y1: p.y,
-            x2: p.x,
-            y2: p.y,
+            x1: sx,
+            y1: sy,
+            x2: sx,
+            y2: sy,
         }),
     );
 }
@@ -2989,8 +2991,8 @@ function dragMove(p) {
             if (edge && edge.waypoints) {
                 const wp = edge.waypoints.find((w) => w.id === drag.waypointId);
                 if (wp) {
-                    wp.x = p.x;
-                    wp.y = p.y;
+                    wp.x = snapVal(p.x);
+                    wp.y = snapVal(p.y);
                     drag.moved = true;
                     render();
                 }
@@ -3000,8 +3002,8 @@ function dragMove(p) {
             if (line && line.waypoints) {
                 const wp = line.waypoints.find((w) => w.id === drag.waypointId);
                 if (wp) {
-                    wp.x = p.x;
-                    wp.y = p.y;
+                    wp.x = snapVal(p.x);
+                    wp.y = snapVal(p.y);
                     drag.moved = true;
                     render();
                 }
@@ -3025,11 +3027,11 @@ function dragMove(p) {
         const line = state.lines.get(drag.lineId);
         if (line) {
             if (drag.which === 'start') {
-                line.x1 = p.x;
-                line.y1 = p.y;
+                line.x1 = snapVal(p.x);
+                line.y1 = snapVal(p.y);
             } else {
-                line.x2 = p.x;
-                line.y2 = p.y;
+                line.x2 = snapVal(p.x);
+                line.y2 = snapVal(p.y);
             }
             drag.moved = true;
             render();
@@ -3054,7 +3056,10 @@ function dragMove(p) {
                     }
                 } else {
                     const c = nodeCenter(node);
-                    const offset = { dx: p.x - c.x, dy: p.y - c.y };
+                    const offset = {
+                        dx: snapVal(p.x) - c.x,
+                        dy: snapVal(p.y) - c.y,
+                    };
                     if (drag.which === 'from') edge.fromAnchorOffset = offset;
                     else edge.toAnchorOffset = offset;
                 }
@@ -3089,8 +3094,8 @@ function dragMove(p) {
     if (drag.type === 'draw-line') {
         const tmp = document.getElementById('tmp');
         if (tmp) {
-            tmp.setAttribute('x2', p.x);
-            tmp.setAttribute('y2', p.y);
+            tmp.setAttribute('x2', snapVal(p.x));
+            tmp.setAttribute('y2', snapVal(p.y));
         }
         return;
     }
@@ -3295,14 +3300,16 @@ function dragEnd(p) {
 
     if (d.type === 'draw-line') {
         uiLayer.innerHTML = '';
-        if (Math.hypot(p.x - d.startX, p.y - d.startY) < 5) return; // too short
+        const ex = snapVal(p.x),
+            ey = snapVal(p.y);
+        if (Math.hypot(ex - d.startX, ey - d.startY) < 5) return; // too short
         const id = genId();
         state.lines.set(id, {
             id,
             x1: d.startX,
             y1: d.startY,
-            x2: p.x,
-            y2: p.y,
+            x2: ex,
+            y2: ey,
             waypoints: [],
             startMarker: 'none',
             endMarker: 'none',
