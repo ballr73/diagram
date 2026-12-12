@@ -8072,7 +8072,48 @@ function initMenuBar() {
     document.addEventListener('click', closeAll);
 }
 
+const RIGHT_PANEL_MIN = 100;
+const RIGHT_PANEL_MAX = 500;
+
+/** Let the user drag the right panel's left edge to resize it (100–500px). */
+function initRightPanelResize() {
+    const panel = document.getElementById('right-panel');
+    if (!panel) return;
+    const clamp = (w) =>
+        Math.max(RIGHT_PANEL_MIN, Math.min(RIGHT_PANEL_MAX, Math.round(w)));
+    const setWidth = (w) =>
+        panel.style.setProperty('--right-panel-width', `${clamp(w)}px`);
+    const saved = parseInt(localStorage.getItem('rightPanelWidth'), 10);
+    if (saved) setWidth(saved);
+
+    const handle = document.createElement('div');
+    handle.id = 'right-panel-resizer';
+    handle.title = 'Drag to resize';
+    panel.prepend(handle);
+
+    handle.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const startX = e.clientX;
+        const startW = panel.getBoundingClientRect().width;
+        document.body.classList.add('resizing-panel');
+        const onMove = (ev) => setWidth(startW + (startX - ev.clientX));
+        const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            document.body.classList.remove('resizing-panel');
+            localStorage.setItem(
+                'rightPanelWidth',
+                String(clamp(panel.getBoundingClientRect().width)),
+            );
+        };
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+    });
+}
+
 function init() {
+    initRightPanelResize();
     const initTab = createTab('tab-1');
     initTab.nodes = state.nodes;
     initTab.edges = state.edges;

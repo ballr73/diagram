@@ -1029,7 +1029,10 @@ input.inline-input {
 #right-panel {
     display: flex;
     flex-direction: column;
-    width: 300px;
+    position: relative;
+    width: var(--right-panel-width, 300px);
+    min-width: 100px;
+    max-width: 500px;
     flex-shrink: 0;
     border-left: 1px solid #e2e8f0;
     overflow: hidden;
@@ -1046,6 +1049,10 @@ input.inline-input {
 
 #right-panel.props-collapsed {
     width: 28px;
+    min-width: 0;
+}
+#right-panel.props-collapsed #right-panel-resizer {
+    display: none;
 }
 #right-panel.props-collapsed #properties-header span,
 #right-panel.props-collapsed #properties-content,
@@ -2214,4 +2221,28 @@ body.presentation-mode #presentation-controls {
 
 .port-hint.active {
     fill: #2563eb;
+}
+
+#right-panel-resizer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 5px;
+    cursor: col-resize;
+    z-index: 10;
+}
+
+#right-panel-resizer:hover,
+body.resizing-panel #right-panel-resizer {
+    background: rgba(37, 99, 235, 0.35);
+}
+
+body.resizing-panel {
+    cursor: col-resize;
+    user-select: none;
+}
+
+body.resizing-panel #right-panel {
+    transition: none;
 }
